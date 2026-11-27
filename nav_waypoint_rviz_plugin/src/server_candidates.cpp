@@ -21,12 +21,27 @@
 #include "server_candidates.hpp"
 
 #include <QComboBox>
+#include <QPushButton>
 #include <QStringList>
 #include <algorithm>
 #include <rclcpp/node.hpp>
 
 namespace nav_waypoint_rviz_plugin
 {
+ServerConnectionRow::ServerConnectionRow(
+  QWidget * parent, const QString & default_server, const QString & connect_label)
+: server(new QComboBox(parent)),
+  refresh_button(new QPushButton("Refresh", parent)),
+  connect_button(new QPushButton(connect_label, parent))
+{
+  server->setEditable(true);
+  server->setInsertPolicy(QComboBox::NoInsert);
+  server->setEditText(default_server);
+  addWidget(server, 1);
+  addWidget(refresh_button);
+  addWidget(connect_button);
+}
+
 void refreshServerCandidates(
   QComboBox & selector, const rclcpp::Node & node,
   const std::string & topic_suffix, const std::string & message_type)

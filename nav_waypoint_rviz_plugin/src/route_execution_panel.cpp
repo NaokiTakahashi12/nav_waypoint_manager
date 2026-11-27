@@ -22,7 +22,6 @@
 
 #include <QComboBox>
 #include <QFormLayout>
-#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
 #include <QTimer>
@@ -41,23 +40,16 @@ RouteExecutionPanel::RouteExecutionPanel(QWidget * parent)
 : Panel(parent)
 {
   auto layout = new QVBoxLayout(this);
-  auto connection = new QHBoxLayout;
-  server_namespace_ = new QComboBox(this);
+  auto connection = new ServerConnectionRow(this, "/nav_route_server", "Connect");
+  server_namespace_ = connection->server;
   server_namespace_->setObjectName("route_server_candidates");
-  server_namespace_->setEditable(true);
-  server_namespace_->setInsertPolicy(QComboBox::NoInsert);
   server_namespace_->setToolTip("Select or enter a route server, then click Connect");
-  server_namespace_->setEditText("/nav_route_server");
-  auto refresh_button = new QPushButton("Refresh", this);
-  refresh_button->setObjectName("refresh_route_servers");
-  refresh_button->setToolTip("Refresh servers publishing route progress");
-  auto connect_button = new QPushButton("Connect", this);
-  connection->addWidget(server_namespace_, 1);
-  connection->addWidget(refresh_button); connection->addWidget(connect_button);
+  connection->refresh_button->setObjectName("refresh_route_servers");
+  connection->refresh_button->setToolTip("Refresh servers publishing route progress");
   layout->addLayout(connection);
-  connect(refresh_button, &QPushButton::clicked, this, [this]() {refreshServers();});
+  connect(connection->refresh_button, &QPushButton::clicked, this, [this]() {refreshServers();});
   connect(
-    connect_button, &QPushButton::clicked, this, [this]() {
+    connection->connect_button, &QPushButton::clicked, this, [this]() {
       connectServer(); emit configChanged();
     });
   connection_ = new QLabel("Waiting for route progress", this);
@@ -102,7 +94,7 @@ RouteExecutionPanel::RouteExecutionPanel(QWidget * parent)
 
 RouteExecutionPanel::~RouteExecutionPanel()
 {
-  cancelReset();
+  cancelReset(); clearCommand();
 }
 
 void RouteExecutionPanel::onInitialize()
@@ -134,7 +126,8 @@ void RouteExecutionPanel::save(rviz_common::Config config) const
 void RouteExecutionPanel::connectServer()
 {
   if (!node_) {return;}
-  cancelReset();
+  cancelReset(); clearCommand();
+  start_client_.reset(); stop_client_.reset();
   progress_subscription_.reset(); resume_publisher_.reset(); reset_client_.reset();
   inbox_ = std::make_shared<Inbox>(); progress_.reset(); awaiting_progress_ = false;
   server_prefix_ = server_namespace_->currentText().trimmed().toStdString();
@@ -144,6 +137,8 @@ void RouteExecutionPanel::connectServer()
     if (server_prefix_.empty()) {throw std::invalid_argument("Specify a route server name");}
     resume_publisher_ = node_->create_publisher<std_msgs::msg::Bool>(
       server_prefix_ + "/release_resume", 1);
+    start_client_ = node_->create_client<Command>(server_prefix_ + "/start");
+    stop_client_ = node_->create_client<Command>(server_prefix_ + "/stop");
     reset_client_ = node_->create_client<Reset>(server_prefix_ + "/reset");
     progress_subscription_ = node_->create_subscription<Progress>(
       server_prefix_ + "/progress", rclcpp::QoS(1).transient_local(),
@@ -179,6 +174,19 @@ void RouteExecutionPanel::tick()
     if (awaiting_progress_) {status_->clear();}
     progress_ = std::move(latest); awaiting_progress_ = false;
     showProgress();
+  }
+  if (command_future_.valid()) {
+    try {
+      if (command_future_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        const auto response = command_future_.get();
+        command_future_ = {}; pending_client_.reset();
+        status_->setText(QString::fromStdString(response->message));
+      } else if (std::chrono::steady_clock::now() >= deadline_) {
+        clearCommand(); status_->setText("Response timed out. Check route progress.");
+      }
+    } catch (const std::exception & e) {
+      clearCommand(); status_->setText(QString::fromUtf8(e.what()));
+    }
   }
   if (reset_future_.valid()) {
     try {
@@ -246,9 +254,16 @@ void RouteExecutionPanel::updateControls()
     progress_ && progress_->state == "waiting_resume" ?
     "Resume Route" : "Start Route");
   resume_button_->setEnabled(
-    ready && active && waiting && !awaiting_progress_ &&
-    resume_publisher_ && resume_publisher_->get_subscription_count() > 0);
-  reset_button_->setEnabled(ready && reset_client_ && reset_client_->service_is_ready());
+    ready && !command_future_.valid() && active && waiting && !awaiting_progress_ &&
+    ((start_client_ && start_client_->service_is_ready()) ||
+     (resume_publisher_ && resume_publisher_->get_subscription_count() > 0)));
+  const bool stop_available = stop_client_ && stop_client_->service_is_ready();
+  reset_button_->setText(stop_available ? "Stop and Reset Route" : "Reset to First Visit");
+  reset_button_->setToolTip(stop_available ? "Cancel navigation and wait for confirmed stop." :
+    "Reset the visit order. The drive is controlled separately.");
+  reset_button_->setEnabled(ready && (stop_available || (reset_client_ && reset_client_->service_is_ready())) &&
+    (!pending_client_ || pending_client_ != stop_client_));
+
 }
 
 void RouteExecutionPanel::resumeRoute()
@@ -256,6 +271,7 @@ void RouteExecutionPanel::resumeRoute()
   updateControls();
   if (!resume_button_->isEnabled()) {return;}
   try {
+    if (start_client_ && start_client_->service_is_ready()) {sendCommand(start_client_); return;}
     std_msgs::msg::Bool command;
     command.data = true;
     resume_publisher_->publish(command);
@@ -272,6 +288,7 @@ void RouteExecutionPanel::resetRoute()
   updateControls();
   if (!reset_button_->isEnabled()) {return;}
   try {
+    if (stop_client_ && stop_client_->service_is_ready()) {sendCommand(stop_client_); return;}
     auto pending = reset_client_->async_send_request(std::make_shared<Reset::Request>());
     reset_request_id_ = pending.request_id;
     reset_future_ = pending.share();
@@ -283,6 +300,23 @@ void RouteExecutionPanel::resetRoute()
     status_->setText(QString::fromUtf8(e.what()));
   }
   updateControls();
+}
+
+void RouteExecutionPanel::sendCommand(const rclcpp::Client<Command>::SharedPtr & client)
+{
+  clearCommand();
+  auto pending = client->async_send_request(std::make_shared<Command::Request>());
+  pending_client_ = client;
+  command_id_ = pending.request_id;
+  command_future_ = pending.share();
+  deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  updateControls();
+}
+
+void RouteExecutionPanel::clearCommand()
+{
+  if (command_future_.valid()) {pending_client_->remove_pending_request(command_id_);}
+  command_future_ = {}; pending_client_.reset();
 }
 
 void RouteExecutionPanel::cancelReset()

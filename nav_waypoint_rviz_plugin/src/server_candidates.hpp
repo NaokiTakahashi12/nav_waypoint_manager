@@ -22,14 +22,26 @@
 #define SERVER_CANDIDATES_HPP_
 
 #include <string>
+#include <QHBoxLayout>
 
 class QComboBox;
+class QPushButton;
 namespace rclcpp
 {
 class Node;
 }  // namespace rclcpp
 namespace nav_waypoint_rviz_plugin
 {
+// Shared widget construction; each panel configures and connects its own actions.
+struct ServerConnectionRow : QHBoxLayout
+{
+  ServerConnectionRow(
+    QWidget * parent, const QString & default_server, const QString & connect_label);
+  QComboBox * const server;
+  QPushButton * const refresh_button;
+  QPushButton * const connect_button;
+};
+
 void refreshServerCandidates(
   QComboBox & selector, const rclcpp::Node & node,
   const std::string & topic_suffix, const std::string & message_type);

@@ -98,6 +98,7 @@ private:
   enum class ConfigurationResult {RetiredSource, Unchanged, Updated};
   ConfigurationResult adoptConfiguration(Configuration::ConstSharedPtr configuration);
   void tick();
+  void cancelRequest();
   void refresh();
   void selectWaypoint();
   void applyWaypoint();

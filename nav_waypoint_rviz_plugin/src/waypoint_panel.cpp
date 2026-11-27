@@ -82,7 +82,7 @@ void WaypointPanel::request(
     controls_->setEnabled(false);
     status_->setText("Processing...");
   } catch (const std::exception & e) {
-    poll_request_ = {}; cancel_request_ = {};
+    cancelRequest();
     status_->setText(QString::fromUtf8(e.what()));
     controls_->setEnabled(configuration_ != nullptr);
   }
@@ -116,24 +116,18 @@ WaypointPanel::WaypointPanel(QWidget * parent)
 : Panel(parent)
 {
   auto layout = new QVBoxLayout(this);
-  auto connection = new QHBoxLayout;
-  server_namespace_ = new QComboBox(this);
+  auto connection = new ServerConnectionRow(
+    this, "/nav_waypoint_server", "Connect / Discard Edits");
+  server_namespace_ = connection->server;
   server_namespace_->setObjectName("waypoint_server_candidates");
-  server_namespace_->setEditable(true);
-  server_namespace_->setInsertPolicy(QComboBox::NoInsert);
   server_namespace_->setToolTip(
     "Select or enter a waypoint server, then click Connect / Discard Edits");
-  server_namespace_->setEditText("/nav_waypoint_server");
-  auto refresh_button = new QPushButton("Refresh", this);
-  refresh_button->setObjectName("refresh_waypoint_servers");
-  refresh_button->setToolTip("Refresh servers publishing waypoint and route configuration");
-  auto connect_button = new QPushButton("Connect / Discard Edits", this);
-  connection->addWidget(server_namespace_, 1);
-  connection->addWidget(refresh_button); connection->addWidget(connect_button);
+  connection->refresh_button->setObjectName("refresh_waypoint_servers");
+  connection->refresh_button->setToolTip("Refresh servers publishing waypoint and route configuration");
   layout->addLayout(connection);
-  connect(refresh_button, &QPushButton::clicked, this, [this]() {refreshServers();});
+  connect(connection->refresh_button, &QPushButton::clicked, this, [this]() {refreshServers();});
   connect(
-    connect_button, &QPushButton::clicked, this, [this]() {
+    connection->connect_button, &QPushButton::clicked, this, [this]() {
       connectServer(); emit configChanged();
     });
   connection_ = new QLabel(this);
@@ -265,9 +259,7 @@ WaypointPanel::WaypointPanel(QWidget * parent)
 }
 WaypointPanel::~WaypointPanel()
 {
-  if (cancel_request_) {
-    cancel_request_();
-  }
+  cancelRequest();
 }
 void WaypointPanel::onInitialize()
 {
@@ -296,8 +288,8 @@ void WaypointPanel::save(rviz_common::Config config) const
 void WaypointPanel::connectServer()
 {
   if (!node_) {return;}
-  if (cancel_request_) {cancel_request_();}
-  poll_request_ = {}; cancel_request_ = {};  subscription_.reset();
+  cancelRequest();
+  subscription_.reset();
   configuration_.reset(); inbox_ = std::make_shared<Inbox>(); retired_sources_.clear();
   form_dirty_ = false; route_dirty_ = false; edited_ = nav_waypoint_msgs::msg::Waypoint{};
   waypoints_->clear(); route_->clear(); name_->clear();
@@ -352,20 +344,27 @@ void WaypointPanel::tick()
   if (poll_request_) {
     try {
       if (poll_request_()) {
-        poll_request_ = {}; cancel_request_ = {};
+        cancelRequest();
       } else if (std::chrono::steady_clock::now() >= deadline_) {
-        if (cancel_request_) {cancel_request_();}
-        cancel_request_ = {}; poll_request_ = {};
+        cancelRequest();
         status_->setText("Request timed out; result unknown. Reload before retrying.");
       }
     } catch (const std::exception & e) {
-      if (cancel_request_) {cancel_request_();}
-      cancel_request_ = {}; poll_request_ = {};
+      cancelRequest();
       status_->setText(QString::fromUtf8(e.what()));
     }
   }
   controls_->setEnabled(configuration_ && !poll_request_);
 }
+
+void WaypointPanel::cancelRequest()
+{
+  // Removing an already completed request is harmless.
+  if (cancel_request_) {cancel_request_();}
+  cancel_request_ = {};
+  poll_request_ = {};
+}
+
 WaypointPanel::ConfigurationResult WaypointPanel::adoptConfiguration(
   Configuration::ConstSharedPtr next)
 {
@@ -431,11 +430,6 @@ void WaypointPanel::selectWaypoint()
 {
   if (!configuration_) {
     return;
-  }
-  if (form_dirty_) {
-    // Explicit selection discards this waypoint's local form, never server
-    // data.
-    form_dirty_ = false;
   }
   name_->clear();
   if (!waypoints_->currentItem()) {

@@ -31,6 +31,7 @@
 #include <rviz_common/panel.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_srvs/srv/empty.hpp>
+#include <std_srvs/srv/trigger.hpp>
 
 class QLabel;
 class QComboBox;
@@ -50,6 +51,7 @@ public:
 
 private:
   using Progress = nav_waypoint_msgs::msg::RouteProgress;
+  using Command = std_srvs::srv::Trigger;
   using Reset = std_srvs::srv::Empty;
   struct Inbox
   {
@@ -64,6 +66,11 @@ private:
   rclcpp::Client<Reset>::SharedPtr reset_client_;
   rclcpp::Client<Reset>::SharedFuture reset_future_;
   int64_t reset_request_id_{0};
+  rclcpp::Client<Command>::SharedPtr start_client_, stop_client_, pending_client_;
+  rclcpp::Client<Command>::SharedFuture command_future_;
+  int64_t command_id_{0};
+  void sendCommand(const rclcpp::Client<Command>::SharedPtr & client);
+  void clearCommand();
   std::chrono::steady_clock::time_point deadline_;
   bool awaiting_progress_{false};
   std::string server_prefix_;

@@ -248,6 +248,22 @@ TEST(RouteExecutionWorkflow, ProgressCommandsResetAndReconnect) {
     ASSERT_TRUE(wait([&]() {return !start->isEnabled();}));
     pending_service.reset(); service.reset();
     ASSERT_TRUE(wait([&]() {return !reset->isEnabled();}));
+    // Integrated executors acknowledge commands and keep their rejection/stop reason visible.
+    using Command = std_srvs::srv::Trigger;
+    auto start_service = node->create_service<Command>("/robot1/nav_route_server/start",
+      [](Command::Request::SharedPtr, Command::Response::SharedPtr reply) {
+        reply->success = false; reply->message = "stop observation expired";
+      });
+    auto stop_service = node->create_service<Command>("/robot1/nav_route_server/stop",
+      [](Command::Request::SharedPtr, Command::Response::SharedPtr reply) {
+        reply->success = true; reply->message = "awaiting stop confirmation";
+      });
+    ASSERT_TRUE(wait([&]() {return start->isEnabled() && reset->isEnabled();}));
+    EXPECT_EQ(reset->text(), "Stop and Reset Route");
+    start->click();
+    ASSERT_TRUE(wait([&]() {return status->text() == "stop observation expired";}));
+    reset->click();
+    ASSERT_TRUE(wait([&]() {return status->text() == "awaiting stop confirmation";}));
     publisher.reset();
     spinFor(250);
     EXPECT_FALSE(start->isEnabled()); EXPECT_FALSE(reset->isEnabled());
