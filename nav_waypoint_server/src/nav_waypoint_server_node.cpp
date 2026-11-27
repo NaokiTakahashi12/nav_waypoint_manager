@@ -106,15 +106,9 @@ NavWaypointServerNode::NavWaypointServerNode(const rclcpp::NodeOptions & options
   rename_service_ = create_service<nav_waypoint_msgs::srv::RenameWaypoint>(
     "~/rename", [this](nav_waypoint_msgs::srv::RenameWaypoint::Request::ConstSharedPtr req,
     nav_waypoint_msgs::srv::RenameWaypoint::Response::SharedPtr response) {
-      auto found = std::find_if(
-        configuration_.registered_waypoints.waypoints.begin(),
-        configuration_.registered_waypoints.waypoints.end(),
-        [&req](const nav_waypoint_msgs::msg::Waypoint & w) {return w.name == req->old_name;});
+      auto found = findWaypoint(req->old_name);
       if (found == configuration_.registered_waypoints.waypoints.end() || req->new_name.empty() ||
-      std::any_of(
-        configuration_.registered_waypoints.waypoints.begin(),
-        configuration_.registered_waypoints.waypoints.end(),
-        [&req](const nav_waypoint_msgs::msg::Waypoint & w) {return w.name == req->new_name;}))
+      findWaypoint(req->new_name) != configuration_.registered_waypoints.waypoints.end())
       {
         response->message = "Old name must exist and new name must be nonempty and unused";
         return;
@@ -176,9 +170,7 @@ NavWaypointServerNode::NavWaypointServerNode(const rclcpp::NodeOptions & options
     nav_waypoint_msgs::srv::UpdateWaypoint::Response::SharedPtr response) {
       try {
         const auto & points = configuration_.registered_waypoints.waypoints;
-        const auto found = std::find_if(
-          points.begin(), points.end(),
-          [&req](const auto & w) {return w.name == req->expected_waypoint.name;});
+        const auto found = findWaypoint(req->expected_waypoint.name);
         if (found == points.end() ||
         !nav_waypoint_msgs::sameWaypoint(*found, req->expected_waypoint))
         {
@@ -200,10 +192,7 @@ NavWaypointServerNode::NavWaypointServerNode(const rclcpp::NodeOptions & options
     [this](nav_waypoint_msgs::srv::UpdateWaypointPose::Request::ConstSharedPtr req,
     nav_waypoint_msgs::srv::UpdateWaypointPose::Response::SharedPtr response) {
       try {
-        const auto found = std::find_if(
-          configuration_.registered_waypoints.waypoints.begin(),
-          configuration_.registered_waypoints.waypoints.end(),
-          [&req](const nav_waypoint_msgs::msg::Waypoint & w) {return w.name == req->name;});
+        const auto found = findWaypoint(req->name);
         if (found == configuration_.registered_waypoints.waypoints.end()) {
           throw std::invalid_argument("Unknown waypoint: " + req->name);
         }
@@ -230,10 +219,7 @@ NavWaypointServerNode::NavWaypointServerNode(const rclcpp::NodeOptions & options
         response->message = "Remove the waypoint from the route before deleting it";
         return;
       }
-      const auto found = std::find_if(
-        configuration_.registered_waypoints.waypoints.begin(),
-        configuration_.registered_waypoints.waypoints.end(),
-        [&request](const nav_waypoint_msgs::msg::Waypoint & w) {return w.name == request->name;});
+      const auto found = findWaypoint(request->name);
       if (found == configuration_.registered_waypoints.waypoints.end()) {
         response->message = "Unknown waypoint: " + request->name;
         return;
@@ -293,16 +279,21 @@ void NavWaypointServerNode::normalize(nav_waypoint_msgs::msg::Waypoint & w) cons
     });
 }
 
+nav_waypoint_msgs::msg::Waypoints::_waypoints_type::iterator NavWaypointServerNode::findWaypoint(
+  const std::string & name)
+{
+  auto & points = configuration_.registered_waypoints.waypoints;
+  return std::find_if(
+    points.begin(), points.end(), [&name](const auto & w) {return w.name == name;});
+}
+
 void NavWaypointServerNode::upsert(nav_waypoint_msgs::msg::Waypoint w, bool require_existing)
 {
   nav_waypoint_msgs::validateWaypoint(w, params_.waypoint_frame_id);
   normalize(w);
   w.frame_id = params_.waypoint_frame_id;
   w.stamp = now();
-  auto found = std::find_if(
-    configuration_.registered_waypoints.waypoints.begin(),
-    configuration_.registered_waypoints.waypoints.end(),
-    [&w](const nav_waypoint_msgs::msg::Waypoint & current) {return current.name == w.name;});
+  auto found = findWaypoint(w.name);
   if (found == configuration_.registered_waypoints.waypoints.end()) {
     if (require_existing) {
       throw std::invalid_argument("Unknown waypoint: " + w.name);

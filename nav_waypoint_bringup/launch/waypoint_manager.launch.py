@@ -125,6 +125,8 @@ def generate_launch_description():
         launch.actions.DeclareLaunchArgument('publish_unchanged_goals', default_value='true'),
         launch.actions.DeclareLaunchArgument('goal_topic', default_value='/goal_pose'),
         launch.actions.DeclareLaunchArgument('set_waypoint_topic', default_value='/set_waypoint'),
+        # A robot with its own acknowledged route executor can reuse the editor and markers.
+        launch.actions.DeclareLaunchArgument('use_route_executor', default_value='true'),
         launch.actions.DeclareLaunchArgument('use_rviz', default_value='false'),
         launch.actions.DeclareLaunchArgument(
             'use_sim_time',
@@ -135,6 +137,8 @@ def generate_launch_description():
             launch_ros.actions.Node(
                 package='nav_waypoint_server',
                 executable='nav_route_server_node',
+                condition=launch.conditions.IfCondition(
+                    launch.substitutions.LaunchConfiguration('use_route_executor')),
                 name='nav_route_server',
                 output='screen',
                 parameters=[
@@ -187,6 +191,8 @@ def generate_launch_description():
             launch_ros.actions.Node(
                 package='nav_waypoint_conversion',
                 executable='nav_waypoint_to_pose_stamped_node',
+                condition=launch.conditions.IfCondition(
+                    launch.substitutions.LaunchConfiguration('use_route_executor')),
                 name='nav_waypoint_to_pose_stamped',
                 output='screen',
                 parameters=[

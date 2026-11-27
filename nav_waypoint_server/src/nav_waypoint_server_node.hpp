@@ -83,6 +83,9 @@ private:
 
   void normalize(nav_waypoint_msgs::msg::Waypoint & w) const;
 
+  nav_waypoint_msgs::msg::Waypoints::_waypoints_type::iterator findWaypoint(
+    const std::string & name);
+
   void upsert(nav_waypoint_msgs::msg::Waypoint w, bool require_existing);
 
   nav_waypoint_msgs::msg::Waypoints loadWaypoints(const std::string & path);
